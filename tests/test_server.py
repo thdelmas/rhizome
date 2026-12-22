@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from server import build_graph, csv_edges, parse_aliases, search_vault
+from server import build_graph, csv_edges, list_notes, parse_aliases, search_vault
 
 
 class ParseAliases(unittest.TestCase):
@@ -144,6 +144,20 @@ class SearchTest(unittest.TestCase):
             (self.vault / f"n{i}.md").write_text("needle\n")
         self.assertEqual(len(search_vault(self.vault, "needle", limit=3)["hits"]), 3)
 
+
+
+
+class ListNotes(unittest.TestCase):
+    def test_paths_only_and_excluded_dirs(self):
+        with tempfile.TemporaryDirectory() as d:
+            vault = Path(d)
+            (vault / "sub").mkdir()
+            (vault / ".git").mkdir()
+            (vault / "b.md").write_text("[[a]]")
+            (vault / "sub" / "a.md").write_text("x")
+            (vault / "sub" / "skip.txt").write_text("x")
+            (vault / ".git" / "c.md").write_text("x")
+            self.assertEqual(list_notes(vault)["notes"], ["b.md", "sub/a.md"])
 
 if __name__ == "__main__":
     unittest.main()

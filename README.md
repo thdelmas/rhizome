@@ -22,6 +22,7 @@ nothing ever leaves your machine.
   under each note; "Open in Obsidian" jumps to the file.
 - **Search** — instant name matches plus full-text hits from the vault —
   and `?open=path/to/note.md` deep links.
+- **Back button** in the reader; the address always opens the note being read.
 - Frontmatter `aliases:` resolve in both graph edges and the reader.
 - **Typed edges from Notion database CSVs** — relation columns become labeled
   edges (hover shows the kind; top kinds colored), read-only, no vault changes.
@@ -58,6 +59,24 @@ WantedBy=default.target
 systemctl --user daemon-reload && systemctl --user enable --now rhizome
 loginctl enable-linger        # start at boot, not first login
 ```
+
+## Embed it in your own board
+
+`?embed=1` turns the page into a reader-first panel: search on top, the note below,
+the graph around the note behind a **Graph** button. Put it in a frame of any page
+served from the same machine:
+
+```html
+<iframe src="http://localhost:8321/?embed=1&open=folder/note.md"></iframe>
+```
+
+- `GET /notes.json` returns `{"vault": "...", "notes": ["folder/note.md", ...]}` (paths
+  only, no parsing), so the host page knows which of its references can be opened.
+- The frame posts `{rhizome: "ready"}` to its parent once the vault is loaded. From then
+  on the host can change note without reloading the frame:
+  `frame.contentWindow.postMessage({rhizome: "open", path: "folder/note.md"}, "*")`.
+- Only pages on this machine may frame the explorer (`Content-Security-Policy:
+  frame-ancestors`); `--frame-ancestors` changes the list.
 
 ## Tests
 

@@ -126,6 +126,31 @@
   #reader article .backlinks h4 { color: var(--text-muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
   #reader article .backlinks ul { margin-left: 16px; }
   #reader article .backlinks .t { color: var(--text-muted); font-size: 11.5px; }
+  #reader header .back {
+    flex: none; border: 1px solid #3d3d38; border-radius: 6px; padding: 1px 8px;
+    background: var(--surface-1); color: var(--text-primary); font-size: 14px; cursor: pointer;
+  }
+  #reader header .back:disabled { opacity: 0.3; cursor: default; }
+
+  /* ---- embed mode (?embed=1): reader first, for a panel inside another page ---- */
+  .embedonly { display: none; }
+  body.embed { flex-direction: column; }
+  body.embed #left { flex: none; display: flex; flex-direction: column; }
+  body.embed #dock { position: static; order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
+  body.embed #dockrow1 { flex-wrap: wrap; }
+  body.embed #search { flex: 1 1 120px; width: auto; min-width: 0; }
+  body.embed #results { bottom: auto; top: 100%; margin: 6px 0 0; width: min(420px, 100%); }
+  body.embed #graph { position: relative; inset: auto; height: 45vh; display: none; }
+  body.embed.graph-on #graph { display: block; }
+  body.embed #types, body.embed #stats, body.embed #ego.on { display: none; }
+  body.embed.graph-on #ego.on { display: flex; }
+  body.embed #reader { flex: 1 1 auto; min-width: 0; min-height: 0; max-width: none; border-left: 0; }
+  body.embed #reader header .obs { display: none; }
+  body.embed .embedonly {
+    display: inline-block; flex: none; padding: 5px 9px; border-radius: 6px; border: 1px solid #3d3d38;
+    background: var(--surface-1); color: var(--text-primary); font-size: 12px; cursor: pointer; text-decoration: none;
+  }
+  body.embed.graph-on #graphtoggle { border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -135,6 +160,8 @@
     <div id="dockrow1">
       <div id="results"></div>
       <input id="search" type="search" placeholder="Search notes…" autocomplete="off">
+      <button id="graphtoggle" class="embedonly" title="Show the graph around this note">Graph</button>
+      <a id="fullview" class="embedonly" target="_blank" rel="noopener" title="Open the full explorer in a new tab">Full view ↗</a>
       <div id="ego">
         <b class="name"></b>
         <span>depth</span><input type="range" min="1" max="4" value="1"><b class="d">1</b>
@@ -147,6 +174,7 @@
 </div>
 <div id="reader">
   <header>
+    <button class="back" title="Back to the previous note" disabled>‹</button>
     <span class="title">Rhizome</span>
     <a class="obs" href="#" hidden>Open in Obsidian</a>
   </header>
@@ -167,7 +195,10 @@ let DATA, typeStyle = new Map(), typeOn = new Map(), adj = new Map(), byStem = n
 let byId = new Map(), inbound = new Map(), kindColor = new Map();
 let focusId = null, depth = 1, orphansOnly = false;
 
-const leftEl = document.getElementById("left");
+// ?embed=1 = reader-first layout for a panel inside another page; the graph is one click away.
+const EMBED = new URLSearchParams(location.search).has("embed");
+document.body.classList.toggle("embed", EMBED);
+const leftEl = document.getElementById("graph");
 const Graph = ForceGraph3D()(document.getElementById("graph"))
   .backgroundColor(css("--surface-1"))
   .nodeLabel(n => `${esc(n.name)}<br><span style="color:#8a897f">${esc(n.type)} · ${adj.get(n.id)?.size ?? 0} links</span>`)
@@ -328,6 +359,11 @@ fetch("graph.json").then(r => r.json()).then(data => {
   redraw();
   const deep = new URLSearchParams(location.search).get("open");
   if (deep && DATA.nodes.some(n => n.id === deep)) select(deep);
+  else if (EMBED) reader.article.innerHTML = `<p class="empty">${deep ? "This note is not in the vault. " : ""}Search for a note above.</p>`;
+  if (EMBED) {
+    Graph.pauseAnimation(); // hidden until asked for
+    if (window.parent !== window) window.parent.postMessage({ rhizome: "ready" }, "*");
+  }
 });
 }
 
@@ -395,7 +431,13 @@ function redraw() {
     (focusId ? ` · depth ${depth}` : "") + (orphansOnly ? " · orphans only" : "");
 }
 
-function select(id) {
+const trail = []; // notes read before the current one, for the back button
+function select(id, isBack) {
+  if (!isBack && focusId && focusId !== id) trail.push(focusId);
+  reader.back.disabled = !trail.length;
+  const url = new URL(location.href);
+  url.searchParams.set("open", id);
+  history.replaceState(null, "", url); // the address always opens the note being read
   focusId = id;
   const n = DATA.nodes.find(x => x.id === id);
   const ego = document.getElementById("ego");
@@ -410,6 +452,7 @@ function exitEgo() {
   redraw();
 }
 document.querySelector("#ego .exit").onclick = exitEgo;
+document.querySelector("#reader .back").onclick = () => { if (trail.length) select(trail.pop(), true); };
 document.querySelector("#ego input").oninput = e => {
   depth = +e.target.value;
   document.querySelector("#ego .d").textContent = depth;
@@ -450,8 +493,25 @@ document.getElementById("search").oninput = e => {
   }, 250);
 };
 
+/* ---------- embed mode ---------- */
+document.getElementById("graphtoggle").onclick = () => {
+  const on = document.body.classList.toggle("graph-on");
+  if (on) { Graph.resumeAnimation(); fit(); } else Graph.pauseAnimation();
+};
+document.getElementById("fullview").onclick = ev => {
+  ev.currentTarget.href = location.pathname + (focusId ? `?open=${encodeURIComponent(focusId)}` : "");
+};
+// The page that embeds the explorer can ask for a note without reloading the frame:
+//   frame.contentWindow.postMessage({ rhizome: "open", path: "folder/note.md" }, "*")
+// The frame posts { rhizome: "ready" } to its parent once the vault is loaded.
+window.addEventListener("message", ev => {
+  if (ev.source !== window.parent || window.parent === window) return;
+  if (ev.data?.rhizome === "open" && byId.has(ev.data.path)) select(ev.data.path);
+});
+
 /* ---------- reader ---------- */
 const reader = {
+  back: document.querySelector("#reader .back"),
   title: document.querySelector("#reader .title"),
   obs: document.querySelector("#reader .obs"),
   path: document.querySelector("#reader .path"),

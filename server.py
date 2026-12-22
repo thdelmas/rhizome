@@ -111,11 +111,23 @@ def csv_edges(vault: Path, ids: set):
     return links
 
 
-def build_graph(vault: Path):
-    files = [
+def note_files(vault: Path):
+    return [
         p for p in vault.rglob("*.md")
         if not any(part in EXCLUDE_DIRS for part in p.relative_to(vault).parts)
     ]
+
+
+def list_notes(vault: Path):
+    """Note paths only, no parsing: what a host page needs to know which links it can open."""
+    return {
+        "vault": vault.resolve().name,
+        "notes": sorted(p.relative_to(vault).as_posix() for p in note_files(vault)),
+    }
+
+
+def build_graph(vault: Path):
+    files = note_files(vault)
     texts = {}
     for p in files:
         try:
@@ -218,12 +230,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
     ap.add_argument("--port", type=int, default=8321)
+    ap.add_argument(
+        "--frame-ancestors",
+        default="'self' http://localhost:* http://127.0.0.1:*",
+        help="origins allowed to embed the page in a frame (CSP frame-ancestors value)",
+    )
     args = ap.parse_args()
     root = Path(__file__).parent
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(root), **kw)
+
+        def end_headers(self):
+            # only pages on this machine may put the explorer in a frame
+            self.send_header("Content-Security-Policy", f"frame-ancestors {args.frame_ancestors}")
+            super().end_headers()
 
         def send_json(self, obj, status=200):
             payload = json.dumps(obj).encode()
@@ -237,6 +259,8 @@ def main():
             route = self.path.split("?")[0]
             if route == "/graph.json":
                 self.send_json(build_graph(args.vault))
+            elif route == "/notes.json":
+                self.send_json(list_notes(args.vault))
             elif route == "/search":
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 q = qs.get("q", [""])[0].strip()
